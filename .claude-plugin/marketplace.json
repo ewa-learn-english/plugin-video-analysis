@@ -1,5 +1,6 @@
 {
   "name": "plugin-video-analysis",
+  "description": "Local video inspection tools for probing metadata, sampling frames, and building overview contact sheets.",
   "owner": {
     "name": "plugin-video-analysis contributors"
   },
