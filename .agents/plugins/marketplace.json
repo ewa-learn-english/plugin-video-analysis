@@ -1,0 +1,20 @@
+{
+  "name": "plugin-video-analysis",
+  "interface": {
+    "displayName": "Video Analysis"
+  },
+  "plugins": [
+    {
+      "name": "plugin-video-analysis",
+      "source": {
+        "source": "local",
+        "path": "."
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

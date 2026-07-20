@@ -1,0 +1,8 @@
+{
+  "name": "plugin-video-analysis",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test skills/video-analysis/scripts/video.test.mjs"
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video Analysis"
+  short_description: "Probe, sample, and strip local videos for visual inspection"
+  default_prompt: "Use $video-analysis to inspect this local video and summarize the important visual moments."

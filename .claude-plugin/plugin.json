@@ -1,0 +1,7 @@
+{
+  "name": "plugin-video-analysis",
+  "description": "Probe, overview, frame extraction, and motion strips for local video analysis.",
+  "author": {
+    "name": "Local developer"
+  }
+}
