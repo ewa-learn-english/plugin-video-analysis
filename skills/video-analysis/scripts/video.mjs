@@ -13,9 +13,9 @@ import {
 const usage = `Usage:
   node skills/video-analysis/scripts/video.mjs doctor
   node skills/video-analysis/scripts/video.mjs probe --input VIDEO [--ffmpeg-path PATH] [--ffprobe-path PATH]
-  node skills/video-analysis/scripts/video.mjs overview --input VIDEO --output-dir DIR [--from TIME --to TIME] [--max-frames N] [--width N]
+  node skills/video-analysis/scripts/video.mjs overview --input VIDEO --output-dir DIR [--from TIME --to TIME] [--max-frames N] [--width N] [--tile-width N]
   node skills/video-analysis/scripts/video.mjs frames --input VIDEO --output-dir DIR [--from TIME --to TIME] [--fps N|--interval N] [--at TIME] [--max-frames N] [--width N]
-  node skills/video-analysis/scripts/video.mjs motion-strip --input VIDEO --output-dir DIR --from TIME --to TIME [--fps N] [--grid COLUMNSxROWS] [--tile-width N]
+  node skills/video-analysis/scripts/video.mjs motion-strip --input VIDEO --output-dir DIR --from TIME --to TIME [--fps N] [--grid COLUMNSxROWS] [--tile-width N] [--width N]
 
 Time inputs accept seconds, SS.mmm, MM:SS, or HH:MM:SS.mmm.
 All commands print structured JSON to stdout. Write artifacts only under the requested output directory.
@@ -132,7 +132,11 @@ const emitJson = (value) => {
 };
 
 const runDoctorCommand = (args) => {
-  emitJson(runDoctor(toolchainFromArguments(args) ?? {}));
+  const report = runDoctor(toolchainFromArguments(args) ?? {});
+  emitJson(report);
+  if (!report.ok) {
+    process.exitCode = 1;
+  }
 };
 
 const runProbeCommand = async (args) => {
@@ -149,6 +153,7 @@ const runOverviewCommand = async (args) => {
     inputPath: requireOption(args, 'input'),
     maxFrames: optionalNumberOption(args, 'max-frames'),
     outputDir: requireOption(args, 'output-dir'),
+    tileWidth: optionalNumberOption(args, 'tile-width'),
     to: optionalOption(args, 'to'),
     toolchain: toolchainFromArguments(args),
     width: optionalNumberOption(args, 'width'),
@@ -160,19 +165,12 @@ const runFramesCommand = async (args) => {
   const atTimes = collectRepeatedOption(args, 'at');
   const manifest = await extractFrames({
     atTimes: atTimes.length > 0 ? atTimes : undefined,
-    burstNeighborhood: optionalNumberOption(args, 'burst-neighborhood'),
-    changedThreshold: optionalNumberOption(args, 'changed-threshold'),
-    dedupe: optionalOption(args, 'dedupe') === 'none' ? 'none' : 'percent',
-    diffWidth: optionalNumberOption(args, 'diff-width'),
     fps: optionalNumberOption(args, 'fps'),
     from: optionalOption(args, 'from'),
-    heartbeatSeconds: optionalNumberOption(args, 'heartbeat-seconds'),
     inputPath: requireOption(args, 'input'),
     intervalSeconds: optionalNumberOption(args, 'interval'),
     maxFrames: optionalNumberOption(args, 'max-frames'),
     outputDir: requireOption(args, 'output-dir'),
-    pixelDiffThreshold: optionalNumberOption(args, 'pixel-diff-threshold'),
-    roiChangedThreshold: optionalNumberOption(args, 'roi-changed-threshold'),
     to: optionalOption(args, 'to'),
     toolchain: toolchainFromArguments(args),
     width: optionalNumberOption(args, 'width'),
@@ -183,9 +181,7 @@ const runFramesCommand = async (args) => {
 const runMotionStripCommand = async (args) => {
   const grid = parseGrid(optionalOption(args, 'grid'));
   const manifest = await createMotionStrip({
-    burstNeighborhood: optionalNumberOption(args, 'burst-neighborhood'),
     columns: grid.columns,
-    dedupe: optionalOption(args, 'dedupe') === 'none' ? 'none' : 'percent',
     fps: optionalNumberOption(args, 'fps'),
     from: requireOption(args, 'from'),
     inputPath: requireOption(args, 'input'),

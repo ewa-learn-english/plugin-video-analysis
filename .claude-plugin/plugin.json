@@ -1,7 +1,9 @@
 {
   "name": "plugin-video-analysis",
+  "version": "0.1.0",
   "description": "Probe, overview, frame extraction, and motion strips for local video analysis.",
+  "license": "MIT",
   "author": {
-    "name": "Local developer"
+    "name": "plugin-video-analysis contributors"
   }
 }

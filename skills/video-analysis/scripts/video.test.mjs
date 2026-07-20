@@ -38,7 +38,7 @@ test('doctor reports missing ffmpeg with invalid override paths', () => {
   assert.match(report.installHint, /ffmpeg/u);
 });
 
-test('doctor CLI reports missing tools with invalid override paths', () => {
+test('doctor CLI exits non-zero when tools are missing', () => {
   const result = runCli([
     'doctor',
     '--ffmpeg-path',
@@ -46,7 +46,7 @@ test('doctor CLI reports missing tools with invalid override paths', () => {
     '--ffprobe-path',
     '/definitely/missing/ffprobe',
   ]);
-  assert.equal(result.status, 0, result.stderr);
+  assert.notEqual(result.status, 0, result.stderr);
   const report = parseJsonStdout(result);
   assert.equal(report.action, 'doctor');
   assert.equal(report.ok, false);
@@ -56,19 +56,20 @@ test('doctor CLI reports missing tools with invalid override paths', () => {
 
 test('doctor succeeds when ffmpeg and ffprobe exist locally', () => {
   const result = runCli(['doctor']);
-  if (result.status !== 0) {
+  const report = parseJsonStdout(result);
+  if (!report.ok) {
     assert.fail(`Expected doctor to succeed locally: ${result.stderr}`);
   }
 
-  const report = parseJsonStdout(result);
-  assert.equal(report.ok, true);
+  assert.equal(result.status, 0, result.stderr);
   assert.match(report.ffmpeg.path, /ffmpeg/u);
   assert.match(report.ffprobe.path, /ffprobe/u);
 });
 
 test('probe, overview, frames, and motion-strip run against a generated sample video', async (t) => {
-  const doctor = runCli(['doctor']);
-  if (doctor.status !== 0) {
+  const doctorResult = runCli(['doctor']);
+  const doctorReport = parseJsonStdout(doctorResult);
+  if (!doctorReport.ok) {
     t.skip('ffmpeg/ffprobe unavailable');
     return;
   }
@@ -116,7 +117,7 @@ test('probe, overview, frames, and motion-strip run against a generated sample v
   assert.equal(overviewResult.status, 0, overviewResult.stderr);
   const overview = parseJsonStdout(overviewResult);
   assert.equal(overview.action, 'overview');
-  assert.ok(overview.sparseFrames.length > 0);
+  assert.ok(overview.frames.length > 0);
   await fs.access(overview.contactSheetPath);
 
   const framesDir = path.join(workdir, 'frames');

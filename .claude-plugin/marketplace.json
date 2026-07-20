@@ -1,12 +1,12 @@
 {
   "name": "plugin-video-analysis",
   "owner": {
-    "name": "Local developer"
+    "name": "plugin-video-analysis contributors"
   },
   "plugins": [
     {
       "name": "plugin-video-analysis",
-      "source": "..",
+      "source": ".",
       "description": "Probe, overview, frame extraction, and motion strips for local video analysis.",
       "version": "0.1.0"
     }

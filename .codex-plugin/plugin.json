@@ -5,14 +5,14 @@
   "description": "Probe, overview, frame extraction, and motion strips for local video analysis.",
   "license": "MIT",
   "author": {
-    "name": "Local developer"
+    "name": "plugin-video-analysis contributors"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "Video Analysis",
     "shortDescription": "Inspect local videos with ffmpeg-backed extraction tools.",
     "longDescription": "Video Analysis helps Codex understand local videos by probing metadata, building overview contact sheets, extracting representative frames, and composing motion strips for focused ranges.",
-    "developerName": "Local developer",
+    "developerName": "plugin-video-analysis contributors",
     "category": "Productivity",
     "capabilities": ["Read"],
     "defaultPrompt": "Use video analysis to inspect this local video and explain the important visual moments."

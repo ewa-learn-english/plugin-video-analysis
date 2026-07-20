@@ -7,10 +7,11 @@ Standalone Codex and Claude Code plugin for deterministic local video inspection
 - Node.js 18 or newer
 - System `ffmpeg` and `ffprobe` on `PATH`
 
-Check tooling before use:
+From the repository root, check tooling before use:
 
 ```sh
-node skills/video-analysis/scripts/video.mjs doctor
+VIDEO_CLI="skills/video-analysis/scripts/video.mjs"
+node "$VIDEO_CLI" doctor
 ```
 
 If doctor reports missing tools:
@@ -18,6 +19,8 @@ If doctor reports missing tools:
 - macOS: `brew install ffmpeg`
 - Debian/Ubuntu: `sudo apt install ffmpeg`
 - Windows: install from [ffmpeg.org](https://ffmpeg.org/download.html) and add the binaries to `PATH`
+
+Doctor prints structured JSON and exits non-zero when `ffmpeg` or `ffprobe` is missing.
 
 ## Privacy
 
@@ -41,10 +44,10 @@ codex plugin add plugin-video-analysis@plugin-video-analysis
 
 ## Install in Claude Code
 
-Point Claude Code at the repo-local marketplace:
+From this repository root:
 
 ```sh
-claude plugin marketplace add .claude-plugin
+claude plugin marketplace add .
 claude plugin install plugin-video-analysis@plugin-video-analysis
 ```
 
@@ -52,17 +55,19 @@ Claude Code must be installed locally for those commands.
 
 ## CLI usage
 
-Run from the repository root:
+From the repository root:
 
 ```sh
-CLI="node skills/video-analysis/scripts/video.mjs"
+VIDEO_CLI="skills/video-analysis/scripts/video.mjs"
 
-"$CLI" doctor
-"$CLI" probe --input /path/to/video.mp4
-"$CLI" overview --input /path/to/video.mp4 --output-dir /tmp/video-overview
-"$CLI" frames --input /path/to/video.mp4 --output-dir /tmp/video-frames --at 1.5 --at 2.0
-"$CLI" motion-strip --input /path/to/video.mp4 --output-dir /tmp/video-strip --from 1.0 --to 2.0 --grid 5x3
+node "$VIDEO_CLI" doctor
+node "$VIDEO_CLI" probe --input /path/to/video.mp4
+node "$VIDEO_CLI" overview --input /path/to/video.mp4 --output-dir /tmp/video-overview
+node "$VIDEO_CLI" frames --input /path/to/video.mp4 --output-dir /tmp/video-frames --at 1.5 --at 2.0
+node "$VIDEO_CLI" motion-strip --input /path/to/video.mp4 --output-dir /tmp/video-strip --from 1.0 --to 2.0 --grid 5x3
 ```
+
+When the plugin is installed elsewhere, resolve `VIDEO_CLI` from the loaded skill directory as documented in `skills/video-analysis/SKILL.md`.
 
 Commands:
 
@@ -70,9 +75,9 @@ Commands:
 | --- | --- |
 | `doctor` | Verify `ffmpeg` / `ffprobe` availability |
 | `probe` | Read duration, resolution, streams |
-| `overview` | Sparse contact sheet plus motion strips at detected peaks |
-| `frames` | Extract frames by timestamp or motion-aware sampling |
-| `motion-strip` | Build a tiled JPEG strip for a focused range |
+| `overview` | Uniform sample frames plus one contact sheet |
+| `frames` | Extract frames by timestamp or uniform sampling |
+| `motion-strip` | Build a uniform tiled JPEG strip for a focused range |
 
 Time values accept seconds, `SS.mmm`, `MM:SS`, or `HH:MM:SS.mmm`.
 
