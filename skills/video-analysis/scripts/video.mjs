@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import {
+  createMotionStrip,
+  createOverview,
+  extractFrames,
+  probeVideo,
+  runDoctor,
+} from './lib/service.js';
+
+const usage = `Usage:
+  node skills/video-analysis/scripts/video.mjs doctor
+  node skills/video-analysis/scripts/video.mjs probe --input VIDEO [--ffmpeg-path PATH] [--ffprobe-path PATH]
+  node skills/video-analysis/scripts/video.mjs overview --input VIDEO --output-dir DIR [--from TIME --to TIME] [--max-frames N] [--width N]
+  node skills/video-analysis/scripts/video.mjs frames --input VIDEO --output-dir DIR [--from TIME --to TIME] [--fps N|--interval N] [--at TIME] [--max-frames N] [--width N]
+  node skills/video-analysis/scripts/video.mjs motion-strip --input VIDEO --output-dir DIR --from TIME --to TIME [--fps N] [--grid COLUMNSxROWS] [--tile-width N]
+
+Time inputs accept seconds, SS.mmm, MM:SS, or HH:MM:SS.mmm.
+All commands print structured JSON to stdout. Write artifacts only under the requested output directory.
+`;
+
+const parseArguments = (argv) => {
+  const [command, ...rest] = argv;
+  const options = {};
+  const positionals = [];
+
+  for (let index = 0; index < rest.length; index += 1) {
+    const raw = rest[index];
+    if (!raw.startsWith('--')) {
+      positionals.push(raw);
+      continue;
+    }
+
+    const option = raw.slice(2);
+    const equalsIndex = option.indexOf('=');
+    if (equalsIndex !== -1) {
+      options[option.slice(0, equalsIndex)] = option.slice(equalsIndex + 1);
+      continue;
+    }
+
+    const next = rest[index + 1];
+    if (index + 1 >= rest.length || next.startsWith('--')) {
+      options[option] = true;
+      continue;
+    }
+
+    if (Object.hasOwn(options, option)) {
+      const existing = options[option];
+      options[option] = Array.isArray(existing) ? [...existing, next] : [existing, next];
+    } else {
+      options[option] = next;
+    }
+    index += 1;
+  }
+
+  return { command, options, positionals };
+};
+
+function fail(message) {
+  throw new Error(`${message}\n\n${usage}`);
+}
+
+const optionalOption = (args, name) => {
+  const value = args.options[name];
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const requireOption = (args, name) => {
+  const value = optionalOption(args, name);
+  if (value === undefined) {
+    fail(`Expected --${name}.`);
+  }
+
+  return value;
+};
+
+const optionalNumberOption = (args, name) => {
+  const value = optionalOption(args, name);
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    fail(`Expected --${name} to be a number.`);
+  }
+
+  return parsed;
+};
+
+const collectRepeatedOption = (args, name) => {
+  const value = args.options[name];
+  if (value === undefined) {
+    return [];
+  }
+
+  return (Array.isArray(value) ? value : [value]).filter((entry) => typeof entry === 'string');
+};
+
+const parseGrid = (value) => {
+  if (value === undefined) {
+    return {};
+  }
+
+  const [columnsRaw, rowsRaw] = value.split('x');
+  const columns = Number(columnsRaw);
+  const rows = Number(rowsRaw);
+  if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns <= 0 || rows <= 0) {
+    fail('Expected --grid to use COLUMNSxROWS, for example 5x3.');
+  }
+
+  return { columns, rows };
+};
+
+const toolchainFromArguments = (args) => {
+  const ffmpegPath = optionalOption(args, 'ffmpeg-path');
+  const ffprobePath = optionalOption(args, 'ffprobe-path');
+  return ffmpegPath === undefined && ffprobePath === undefined
+    ? undefined
+    : { ffmpegPath, ffprobePath };
+};
+
+const emitJson = (value) => {
+  console.log(JSON.stringify(value, undefined, 2));
+};
+
+const runDoctorCommand = (args) => {
+  emitJson(runDoctor(toolchainFromArguments(args) ?? {}));
+};
+
+const runProbeCommand = async (args) => {
+  const probe = await probeVideo({
+    inputPath: requireOption(args, 'input'),
+    toolchain: toolchainFromArguments(args),
+  });
+  emitJson({ action: 'probe', ok: true, probe });
+};
+
+const runOverviewCommand = async (args) => {
+  const manifest = await createOverview({
+    from: optionalOption(args, 'from'),
+    inputPath: requireOption(args, 'input'),
+    maxFrames: optionalNumberOption(args, 'max-frames'),
+    outputDir: requireOption(args, 'output-dir'),
+    to: optionalOption(args, 'to'),
+    toolchain: toolchainFromArguments(args),
+    width: optionalNumberOption(args, 'width'),
+  });
+  emitJson({ action: 'overview', ok: true, ...manifest });
+};
+
+const runFramesCommand = async (args) => {
+  const atTimes = collectRepeatedOption(args, 'at');
+  const manifest = await extractFrames({
+    atTimes: atTimes.length > 0 ? atTimes : undefined,
+    burstNeighborhood: optionalNumberOption(args, 'burst-neighborhood'),
+    changedThreshold: optionalNumberOption(args, 'changed-threshold'),
+    dedupe: optionalOption(args, 'dedupe') === 'none' ? 'none' : 'percent',
+    diffWidth: optionalNumberOption(args, 'diff-width'),
+    fps: optionalNumberOption(args, 'fps'),
+    from: optionalOption(args, 'from'),
+    heartbeatSeconds: optionalNumberOption(args, 'heartbeat-seconds'),
+    inputPath: requireOption(args, 'input'),
+    intervalSeconds: optionalNumberOption(args, 'interval'),
+    maxFrames: optionalNumberOption(args, 'max-frames'),
+    outputDir: requireOption(args, 'output-dir'),
+    pixelDiffThreshold: optionalNumberOption(args, 'pixel-diff-threshold'),
+    roiChangedThreshold: optionalNumberOption(args, 'roi-changed-threshold'),
+    to: optionalOption(args, 'to'),
+    toolchain: toolchainFromArguments(args),
+    width: optionalNumberOption(args, 'width'),
+  });
+  emitJson({ ok: true, ...manifest });
+};
+
+const runMotionStripCommand = async (args) => {
+  const grid = parseGrid(optionalOption(args, 'grid'));
+  const manifest = await createMotionStrip({
+    burstNeighborhood: optionalNumberOption(args, 'burst-neighborhood'),
+    columns: grid.columns,
+    dedupe: optionalOption(args, 'dedupe') === 'none' ? 'none' : 'percent',
+    fps: optionalNumberOption(args, 'fps'),
+    from: requireOption(args, 'from'),
+    inputPath: requireOption(args, 'input'),
+    outputDir: requireOption(args, 'output-dir'),
+    rows: grid.rows,
+    tileWidth: optionalNumberOption(args, 'tile-width'),
+    to: requireOption(args, 'to'),
+    toolchain: toolchainFromArguments(args),
+    width: optionalNumberOption(args, 'width'),
+  });
+  emitJson({ ok: true, ...manifest });
+};
+
+const main = async () => {
+  const args = parseArguments(process.argv.slice(2));
+  switch (args.command) {
+    case 'help':
+    case undefined: {
+      console.log(usage);
+      return;
+    }
+    case 'doctor': {
+      runDoctorCommand(args);
+      return;
+    }
+    case 'probe': {
+      await runProbeCommand(args);
+      return;
+    }
+    case 'overview': {
+      await runOverviewCommand(args);
+      return;
+    }
+    case 'frames': {
+      await runFramesCommand(args);
+      return;
+    }
+    case 'motion-strip': {
+      await runMotionStripCommand(args);
+      return;
+    }
+    default: {
+      fail(`Unknown command "${args.command}".`);
+    }
+  }
+};
+
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+}
+
+export {
+  main,
+  parseArguments,
+  parseGrid,
+  toolchainFromArguments,
+  usage,
+};
