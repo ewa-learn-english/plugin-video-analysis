@@ -54,6 +54,68 @@ test('doctor CLI exits non-zero when tools are missing', () => {
   assert.match(report.installHint, /ffmpeg/u);
 });
 
+test('frames rejects non-positive fps before invoking ffmpeg', () => {
+  const result = runCli([
+    'frames',
+    '--input',
+    '/path/to/video.mp4',
+    '--output-dir',
+    '/tmp/frames',
+    '--fps',
+    '0',
+  ]);
+
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, /--fps to be greater than 0/u);
+});
+
+test('frames rejects fps and interval together', () => {
+  const result = runCli([
+    'frames',
+    '--input',
+    '/path/to/video.mp4',
+    '--output-dir',
+    '/tmp/frames',
+    '--fps',
+    '10',
+    '--interval',
+    '0.5',
+  ]);
+
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, /--fps or --interval for frames, not both/u);
+});
+
+test('frames rejects non-integer max-frames', () => {
+  const result = runCli([
+    'frames',
+    '--input',
+    '/path/to/video.mp4',
+    '--output-dir',
+    '/tmp/frames',
+    '--max-frames',
+    '2.5',
+  ]);
+
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, /--max-frames to be a positive integer/u);
+});
+
+test('overview rejects non-positive width', () => {
+  const result = runCli([
+    'overview',
+    '--input',
+    '/path/to/video.mp4',
+    '--output-dir',
+    '/tmp/overview',
+    '--width',
+    '-1',
+  ]);
+
+  assert.notEqual(result.status, 0, result.stderr);
+  assert.match(result.stderr, /--width to be greater than 0/u);
+});
+
 test('doctor succeeds when ffmpeg and ffprobe exist locally', () => {
   const result = runCli(['doctor']);
   const report = parseJsonStdout(result);

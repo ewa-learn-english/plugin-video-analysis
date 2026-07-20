@@ -95,6 +95,32 @@ const optionalNumberOption = (args, name) => {
   return parsed;
 };
 
+const optionalPositiveNumberOption = (args, name) => {
+  const parsed = optionalNumberOption(args, name);
+  if (parsed === undefined) {
+    return undefined;
+  }
+
+  if (parsed <= 0) {
+    fail(`Expected --${name} to be greater than 0.`);
+  }
+
+  return parsed;
+};
+
+const optionalPositiveIntegerOption = (args, name) => {
+  const parsed = optionalPositiveNumberOption(args, name);
+  if (parsed === undefined) {
+    return undefined;
+  }
+
+  if (!Number.isInteger(parsed)) {
+    fail(`Expected --${name} to be a positive integer.`);
+  }
+
+  return parsed;
+};
+
 const collectRepeatedOption = (args, name) => {
   const value = args.options[name];
   if (value === undefined) {
@@ -151,29 +177,35 @@ const runOverviewCommand = async (args) => {
   const manifest = await createOverview({
     from: optionalOption(args, 'from'),
     inputPath: requireOption(args, 'input'),
-    maxFrames: optionalNumberOption(args, 'max-frames'),
+    maxFrames: optionalPositiveIntegerOption(args, 'max-frames'),
     outputDir: requireOption(args, 'output-dir'),
-    tileWidth: optionalNumberOption(args, 'tile-width'),
+    tileWidth: optionalPositiveNumberOption(args, 'tile-width'),
     to: optionalOption(args, 'to'),
     toolchain: toolchainFromArguments(args),
-    width: optionalNumberOption(args, 'width'),
+    width: optionalPositiveNumberOption(args, 'width'),
   });
   emitJson({ action: 'overview', ok: true, ...manifest });
 };
 
 const runFramesCommand = async (args) => {
+  const fps = optionalPositiveNumberOption(args, 'fps');
+  const intervalSeconds = optionalPositiveNumberOption(args, 'interval');
+  if (fps !== undefined && intervalSeconds !== undefined) {
+    fail('Expected --fps or --interval for frames, not both.');
+  }
+
   const atTimes = collectRepeatedOption(args, 'at');
   const manifest = await extractFrames({
     atTimes: atTimes.length > 0 ? atTimes : undefined,
-    fps: optionalNumberOption(args, 'fps'),
+    fps,
     from: optionalOption(args, 'from'),
     inputPath: requireOption(args, 'input'),
-    intervalSeconds: optionalNumberOption(args, 'interval'),
-    maxFrames: optionalNumberOption(args, 'max-frames'),
+    intervalSeconds,
+    maxFrames: optionalPositiveIntegerOption(args, 'max-frames'),
     outputDir: requireOption(args, 'output-dir'),
     to: optionalOption(args, 'to'),
     toolchain: toolchainFromArguments(args),
-    width: optionalNumberOption(args, 'width'),
+    width: optionalPositiveNumberOption(args, 'width'),
   });
   emitJson({ ok: true, ...manifest });
 };
@@ -182,15 +214,15 @@ const runMotionStripCommand = async (args) => {
   const grid = parseGrid(optionalOption(args, 'grid'));
   const manifest = await createMotionStrip({
     columns: grid.columns,
-    fps: optionalNumberOption(args, 'fps'),
+    fps: optionalPositiveNumberOption(args, 'fps'),
     from: requireOption(args, 'from'),
     inputPath: requireOption(args, 'input'),
     outputDir: requireOption(args, 'output-dir'),
     rows: grid.rows,
-    tileWidth: optionalNumberOption(args, 'tile-width'),
+    tileWidth: optionalPositiveNumberOption(args, 'tile-width'),
     to: requireOption(args, 'to'),
     toolchain: toolchainFromArguments(args),
-    width: optionalNumberOption(args, 'width'),
+    width: optionalPositiveNumberOption(args, 'width'),
   });
   emitJson({ ok: true, ...manifest });
 };

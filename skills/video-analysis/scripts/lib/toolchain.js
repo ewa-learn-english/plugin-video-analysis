@@ -1,4 +1,3 @@
-import { accessSync, constants as fsConstants } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
 const INSTALL_HINTS = {
@@ -7,63 +6,42 @@ const INSTALL_HINTS = {
   win32: 'Install from https://ffmpeg.org/download.html and add ffmpeg to PATH',
 };
 
-const isExecutable = (executablePath) => {
-  try {
-    accessSync(executablePath, fsConstants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const resolveOnPath = (command) => {
-  const result = spawnSync('sh', ['-lc', `command -v ${command}`], { encoding: 'utf8' });
-  const resolved = result.stdout.trim();
-  return resolved.length > 0 ? resolved : undefined;
-};
-
-const readVersionLine = (executablePath) => {
-  const result = spawnSync(executablePath, ['-version'], { encoding: 'utf8' });
-  if (result.status !== 0) {
+const probeExecutable = (commandOrPath) => {
+  const result = spawnSync(commandOrPath, ['-version'], { encoding: 'utf8' });
+  if (result.error || result.status !== 0) {
     return undefined;
   }
 
-  return result.stdout.split('\n')[0]?.trim();
+  return {
+    path: commandOrPath,
+    version: result.stdout.split('\n')[0]?.trim(),
+  };
 };
 
 export const resolveToolchain = (override = {}) => {
-  const ffmpegPath = override.ffmpegPath ?? resolveOnPath('ffmpeg');
-  const ffprobePath = override.ffprobePath ?? resolveOnPath('ffprobe');
-
-  if (ffmpegPath === undefined) {
+  const ffmpeg = probeExecutable(override.ffmpegPath ?? 'ffmpeg');
+  if (ffmpeg === undefined) {
     throw new Error('ffmpeg was not found on PATH.');
   }
 
-  if (ffprobePath === undefined) {
+  const ffprobe = probeExecutable(override.ffprobePath ?? 'ffprobe');
+  if (ffprobe === undefined) {
     throw new Error('ffprobe was not found on PATH.');
   }
 
-  if (!isExecutable(ffmpegPath)) {
-    throw new Error(`ffmpeg is not executable: ${ffmpegPath}`);
-  }
-
-  if (!isExecutable(ffprobePath)) {
-    throw new Error(`ffprobe is not executable: ${ffprobePath}`);
-  }
-
-  return { ffmpegPath, ffprobePath };
+  return { ffmpegPath: ffmpeg.path, ffprobePath: ffprobe.path };
 };
 
 export const runDoctor = (override = {}) => {
-  const ffmpegPath = override.ffmpegPath ?? resolveOnPath('ffmpeg');
-  const ffprobePath = override.ffprobePath ?? resolveOnPath('ffprobe');
+  const ffmpeg = probeExecutable(override.ffmpegPath ?? 'ffmpeg');
+  const ffprobe = probeExecutable(override.ffprobePath ?? 'ffprobe');
   const missing = [];
 
-  if (ffmpegPath === undefined || !isExecutable(ffmpegPath)) {
+  if (ffmpeg === undefined) {
     missing.push('ffmpeg');
   }
 
-  if (ffprobePath === undefined || !isExecutable(ffprobePath)) {
+  if (ffprobe === undefined) {
     missing.push('ffprobe');
   }
 
@@ -78,14 +56,8 @@ export const runDoctor = (override = {}) => {
 
   return {
     action: 'doctor',
-    ffmpeg: {
-      path: ffmpegPath,
-      version: readVersionLine(ffmpegPath),
-    },
-    ffprobe: {
-      path: ffprobePath,
-      version: readVersionLine(ffprobePath),
-    },
+    ffmpeg,
+    ffprobe,
     ok: true,
   };
 };
