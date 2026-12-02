@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 
 const INSTALL_HINTS = {
   darwin: 'Install with Homebrew: brew install ffmpeg',
@@ -6,14 +7,20 @@ const INSTALL_HINTS = {
   win32: 'Install from https://ffmpeg.org/download.html and add ffmpeg to PATH',
 };
 
+const normalizeExecutable = (commandOrPath) =>
+  commandOrPath.includes('/') || commandOrPath.includes('\\')
+    ? path.resolve(commandOrPath)
+    : commandOrPath;
+
 const probeExecutable = (commandOrPath) => {
-  const result = spawnSync(commandOrPath, ['-version'], { encoding: 'utf8' });
+  const normalized = normalizeExecutable(commandOrPath);
+  const result = spawnSync(normalized, ['-version'], { encoding: 'utf8' });
   if (result.error || result.status !== 0) {
     return undefined;
   }
 
   return {
-    path: commandOrPath,
+    path: normalized,
     version: result.stdout.split('\n')[0]?.trim(),
   };
 };

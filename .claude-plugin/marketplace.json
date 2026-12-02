@@ -9,7 +9,7 @@
       "name": "plugin-video-analysis",
       "source": ".",
       "description": "Probe, overview, frame extraction, and motion strips for local video analysis.",
-      "version": "0.1.0"
+      "version": "0.1.1"
     }
   ]
 }

@@ -42,10 +42,10 @@ node "$VIDEO_CLI" probe --input /path/to/video.mp4
 node "$VIDEO_CLI" overview --input /path/to/video.mp4 --output-dir /path/to/output/overview
 node "$VIDEO_CLI" frames --input /path/to/video.mp4 --output-dir /path/to/output/frames --from 00:00:00 --to 00:00:02 --fps 10 --max-frames 20
 node "$VIDEO_CLI" frames --input /path/to/video.mp4 --output-dir /path/to/output/frames --at 00:00:29.800 --at 00:00:30.500
-node "$VIDEO_CLI" motion-strip --input /path/to/video.mp4 --output-dir /path/to/output/strip --from 00:00:29.800 --to 00:00:30.500 --fps 30 --grid 5x3
+node "$VIDEO_CLI" motion-strip --input /path/to/video.mp4 --output-dir /path/to/output/strip --from 00:00:29.800 --to 00:00:30.500 --grid 5x3
 ```
 
-Time inputs accept seconds, `SS.mmm`, `MM:SS`, or `HH:MM:SS.mmm`. Manifests use canonical `HH:MM:SS.mmm`.
+Without `--fps`, `motion-strip` distributes up to `COLUMNS * ROWS` frames evenly across the full `[--from, --to]` range; if an explicit `--fps` would exceed the grid capacity, `motion-strip` uniformly spans the full range within that grid. Time inputs accept seconds, `SS.mmm`, `MM:SS`, or `HH:MM:SS.mmm`. Manifests use canonical `HH:MM:SS.mmm`.
 
 ## Rules
 

@@ -6,6 +6,4 @@ export const DEFAULT_WIDTH = 1024;
 export const DEFAULT_MAX_FRAMES = 30;
 export const DEFAULT_STRIP_COLUMNS = 5;
 export const DEFAULT_STRIP_ROWS = 3;
-export const DEFAULT_MOTION_STRIP_FPS = 10;
-export const DEFAULT_FRAME_FPS = 1;
 export const DEFAULT_TILE_WIDTH = 320;
