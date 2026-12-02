@@ -6,11 +6,17 @@ import {
 } from './constants.js';
 
 const THREE_TIME_PARTS = 3;
+const INTEGER_PART_PATTERN = /^\d+$/u;
+const DECIMAL_PART_PATTERN = /^(?:\d+(?:\.\d+)?|\.\d+)$/u;
 
 const padTimePart = (value, width) => String(value).padStart(width, '0');
 
-const parsePositiveNumber = (value, original) => {
-  const parsed = Number(value.trim());
+const parseTimeSegment = (value, pattern, original) => {
+  if (!pattern.test(value)) {
+    throw new Error(`Invalid video timestamp "${original}".`);
+  }
+
+  const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0) {
     throw new Error(`Invalid video timestamp "${original}".`);
   }
@@ -27,6 +33,10 @@ export const parseVideoTime = (value) => {
     return value;
   }
 
+  if (typeof value !== 'string') {
+    throw new Error(`Invalid video timestamp "${String(value)}".`);
+  }
+
   const trimmed = value.trim();
   if (trimmed.length === 0) {
     throw new Error('Invalid empty video timestamp.');
@@ -34,18 +44,18 @@ export const parseVideoTime = (value) => {
 
   const parts = trimmed.split(':');
   if (parts.length === 1) {
-    return parsePositiveNumber(parts[0] ?? '', trimmed);
+    return parseTimeSegment(parts[0], DECIMAL_PART_PATTERN, trimmed);
   }
 
   if (parts.length === 2) {
-    return parsePositiveNumber(parts[0] ?? '', trimmed) * SECONDS_PER_MINUTE
-      + parsePositiveNumber(parts[1] ?? '', trimmed);
+    return parseTimeSegment(parts[0], INTEGER_PART_PATTERN, trimmed) * SECONDS_PER_MINUTE
+      + parseTimeSegment(parts[1], DECIMAL_PART_PATTERN, trimmed);
   }
 
   if (parts.length === THREE_TIME_PARTS) {
-    return parsePositiveNumber(parts[0] ?? '', trimmed) * SECONDS_PER_HOUR
-      + parsePositiveNumber(parts[1] ?? '', trimmed) * SECONDS_PER_MINUTE
-      + parsePositiveNumber(parts[2] ?? '', trimmed);
+    return parseTimeSegment(parts[0], INTEGER_PART_PATTERN, trimmed) * SECONDS_PER_HOUR
+      + parseTimeSegment(parts[1], INTEGER_PART_PATTERN, trimmed) * SECONDS_PER_MINUTE
+      + parseTimeSegment(parts[2], DECIMAL_PART_PATTERN, trimmed);
   }
 
   throw new Error(`Invalid video timestamp "${trimmed}".`);
@@ -71,10 +81,25 @@ export const formatVideoTime = (seconds) => {
 };
 
 export const normalizeVideoTimeRange = ({ durationSeconds, from, to }) => {
+  const knownDuration =
+    durationSeconds !== undefined && Number.isFinite(durationSeconds) && durationSeconds > 0
+      ? durationSeconds
+      : undefined;
   const fromSeconds = from === undefined ? 0 : parseVideoTime(from);
-  const toSeconds = to === undefined ? durationSeconds : parseVideoTime(to);
-  if (toSeconds !== undefined && toSeconds <= fromSeconds) {
+  const requestedToSeconds = to === undefined ? knownDuration : parseVideoTime(to);
+  if (requestedToSeconds === undefined) {
+    throw new Error('Could not determine video duration; pass --to explicitly.');
+  }
+
+  if (requestedToSeconds <= fromSeconds) {
     throw new Error('Video range end must be after range start.');
+  }
+
+  const toSeconds = knownDuration === undefined
+    ? requestedToSeconds
+    : Math.min(requestedToSeconds, knownDuration);
+  if (toSeconds <= fromSeconds) {
+    throw new Error('Video range start must be before video duration.');
   }
 
   return { fromSeconds, toSeconds };

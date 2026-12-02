@@ -1,14 +1,14 @@
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  DEFAULT_FRAME_FPS,
   DEFAULT_MAX_FRAMES,
-  DEFAULT_MOTION_STRIP_FPS,
   DEFAULT_STRIP_COLUMNS,
   DEFAULT_STRIP_ROWS,
   DEFAULT_TILE_WIDTH,
   DEFAULT_WIDTH,
+  MS_PER_SECOND,
   TIME_DECIMAL_PLACES,
 } from './constants.js';
 import { planUniformSampleTimes } from './sampling.js';
@@ -19,8 +19,48 @@ const PROCESS_FAILURE_OUTPUT_MAX_CHARS = 12_000;
 const FRAME_NUMBER_PAD_WIDTH = 6;
 const JSON_INDENT = 2;
 const RATE_PARTS = 2;
+const URL_SCHEME_PATTERN = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:\/\/|[a-zA-Z][a-zA-Z0-9+.-]+:)/u;
+const FALLBACK_EOF_OFFSETS = ['-1', '-5', '-30'];
 
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isAttachedPic = (stream) =>
+  isRecord(stream) && isRecord(stream.disposition) && Number(stream.disposition.attached_pic) === 1;
+
+const assertLocalInputPath = (inputPath) => {
+  if (typeof inputPath !== 'string' || inputPath.trim().length === 0) {
+    throw new Error('Input must be a local file path.');
+  }
+
+  const trimmed = inputPath.trim();
+  if (URL_SCHEME_PATTERN.test(trimmed)) {
+    throw new Error(`Input must be a local file path, not a URL or protocol URI ("${inputPath}").`);
+  }
+};
+
+const findPrimaryVideoStream = (probe) =>
+  probe.streams.find((stream) => stream.type === 'video' && !stream.attachedPic);
+
+const assertHasVideoStream = (probe) => {
+  const videoStream = findPrimaryVideoStream(probe);
+  if (videoStream === undefined) {
+    throw new Error(`Input "${probe.inputPath}" does not contain a video stream.`);
+  }
+
+  return videoStream;
+};
+
+const resolveEnvForCwd = (cwd) => {
+  if (!cwd || !process.env.PATH) {
+    return undefined;
+  }
+
+  const resolvedPath = process.env.PATH
+    .split(path.delimiter)
+    .map((entry) => (entry.length > 0 && !path.isAbsolute(entry) ? path.resolve(entry) : entry))
+    .join(path.delimiter);
+  return { ...process.env, PATH: resolvedPath };
+};
 
 const trimProcessOutput = (value) => {
   const trimmed = value.trim();
@@ -33,6 +73,7 @@ const runProcess = (input) =>
   new Promise((resolve, reject) => {
     const child = spawn(input.command, input.args, {
       cwd: input.cwd,
+      env: resolveEnvForCwd(input.cwd),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const stdout = [];
@@ -81,6 +122,34 @@ const readNumber = (record, key) => {
   return Number.isFinite(parsed) ? parsed : undefined;
 };
 
+const readPositiveNumber = (record, key) => {
+  const value = readNumber(record, key);
+  return value !== undefined && value > 0 ? value : undefined;
+};
+
+const readDurationTag = (record) => {
+  if (!isRecord(record) || !isRecord(record.tags)) {
+    return undefined;
+  }
+
+  for (const [key, value] of Object.entries(record.tags)) {
+    if (key.toLowerCase() !== 'duration' || typeof value !== 'string') {
+      continue;
+    }
+
+    try {
+      const parsed = parseVideoTime(value);
+      if (parsed > 0) {
+        return parsed;
+      }
+    } catch {
+      // Ignore malformed duration tags.
+    }
+  }
+
+  return undefined;
+};
+
 const parseFrameRate = (value) => {
   if (!value) {
     return undefined;
@@ -88,12 +157,18 @@ const parseFrameRate = (value) => {
 
   const parts = value.split('/');
   if (parts.length !== RATE_PARTS) {
-    return readNumber({ value }, 'value');
+    const parsed = readNumber({ value }, 'value');
+    return parsed !== undefined && parsed > 0 ? parsed : undefined;
   }
 
   const numerator = Number(parts[0]);
   const denominator = Number(parts[1]);
-  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) {
+  if (
+    !Number.isFinite(numerator)
+    || !Number.isFinite(denominator)
+    || numerator <= 0
+    || denominator <= 0
+  ) {
     return undefined;
   }
 
@@ -105,9 +180,12 @@ const parseStreamFacts = (stream) => {
     return undefined;
   }
 
+  const attachedPic = isAttachedPic(stream);
   return {
+    ...(attachedPic ? { attachedPic: true } : {}),
     codecName: readString(stream, 'codec_name'),
-    frameRate: parseFrameRate(readString(stream, 'avg_frame_rate') ?? readString(stream, 'r_frame_rate')),
+    frameRate: parseFrameRate(readString(stream, 'avg_frame_rate'))
+      ?? parseFrameRate(readString(stream, 'r_frame_rate')),
     height: readNumber(stream, 'height'),
     index: readNumber(stream, 'index') ?? 0,
     type: readString(stream, 'codec_type') ?? 'unknown',
@@ -115,14 +193,27 @@ const parseStreamFacts = (stream) => {
   };
 };
 
-const parseProbe = ({ inputPath, json }) => {
-  const streams = (json.streams ?? []).flatMap((stream) => {
+const parseDurationSeconds = ({ format, rawVideoStream }) =>
+  readPositiveNumber(format, 'duration')
+  ?? (rawVideoStream ? readPositiveNumber(rawVideoStream, 'duration') : undefined)
+  ?? readDurationTag(rawVideoStream)
+  ?? readDurationTag(format);
+
+export const parseProbe = ({ inputPath, json }) => {
+  const rawStreams = Array.isArray(json.streams) ? json.streams : [];
+  const streams = rawStreams.flatMap((stream) => {
     const parsed = parseStreamFacts(stream);
     return parsed === undefined ? [] : [parsed];
   });
-  const videoStream = streams.find((stream) => stream.type === 'video');
-  const format = json.format ?? {};
-  const durationSeconds = readNumber(format, 'duration') ?? 0;
+  const rawVideoStream = rawStreams.find(
+    (stream) =>
+      isRecord(stream)
+      && readString(stream, 'codec_type') === 'video'
+      && !isAttachedPic(stream),
+  );
+  const videoStream = streams.find((stream) => stream.type === 'video' && !stream.attachedPic);
+  const format = isRecord(json.format) ? json.format : {};
+  const durationSeconds = parseDurationSeconds({ format, rawVideoStream });
 
   return {
     audioAnalyzed: false,
@@ -148,68 +239,186 @@ const normalizeRangeForProbe = (probe, request) =>
     to: request.to,
   });
 
-const resolveSampleFps = (request) => {
-  if (request.fps !== undefined) {
-    return request.fps;
-  }
-
-  if (request.intervalSeconds !== undefined) {
-    return DEFAULT_FRAME_FPS / request.intervalSeconds;
-  }
-
-  return undefined;
-};
-
 const formatSecondsArgument = (seconds) => seconds.toFixed(TIME_DECIMAL_PLACES);
 
-const timeToken = (seconds) => formatVideoTime(seconds).replaceAll(':', '-').replaceAll('.', '-');
+const timeToken = (timecode) => timecode.replaceAll(':', '-').replaceAll('.', '-');
 
-const clampSampleTime = (seconds, durationSeconds) => {
-  const endPadding = Math.min(0.1, Math.max(0.001, durationSeconds * 0.05));
-  const maxSeconds = Math.max(0, durationSeconds - endPadding);
-  return Math.max(0, Math.min(seconds, maxSeconds));
+const fileExists = async (filePath) => {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
-const extractFrameImage = async ({ durationSeconds, inputPath, outputPath, seconds, toolchain, width }) => {
-  const safeSeconds = durationSeconds === undefined
-    ? seconds
-    : clampSampleTime(seconds, durationSeconds);
-  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+export const clampSampleTime = (seconds, durationSeconds) => {
+  const nonNegative = Math.max(0, seconds);
+  if (durationSeconds === undefined || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    return nonNegative;
+  }
+
+  const endPadding = Math.min(0.1, Math.max(0.001, durationSeconds * 0.05));
+  const maxSeconds = Math.max(0, durationSeconds - endPadding);
+  return Math.min(nonNegative, maxSeconds);
+};
+
+const resolveSampleTimes = ({ durationSeconds, sampleTimes }) => {
+  const seen = new Set();
+  const resolved = [];
+
+  for (const rawSeconds of sampleTimes) {
+    const safeSeconds = clampSampleTime(rawSeconds, durationSeconds);
+    const roundedSeconds = Math.round(safeSeconds * MS_PER_SECOND) / MS_PER_SECOND;
+    const timecode = formatVideoTime(roundedSeconds);
+    if (seen.has(timecode)) {
+      continue;
+    }
+
+    seen.add(timecode);
+    resolved.push({ seconds: roundedSeconds, timecode });
+  }
+
+  return resolved;
+};
+
+const runFrameExtraction = async ({
+  inputArgs,
+  inputPath,
+  outputArgs,
+  outputPath,
+  streamSelector,
+  toolchain,
+  width,
+}) => {
   await runProcess({
     command: toolchain.ffmpegPath,
     args: [
       '-v',
       'error',
-      '-ss',
-      formatSecondsArgument(safeSeconds),
+      ...inputArgs,
       '-i',
       inputPath,
       '-map',
-      '0:v:0',
-      '-frames:v',
-      '1',
+      streamSelector,
+      ...outputArgs,
       '-vf',
       `scale=${width}:-2`,
       '-strict',
       'unofficial',
       '-q:v',
       '3',
+      '-update',
+      '1',
       '-y',
       outputPath,
     ],
   });
-  await fs.access(outputPath);
-  return safeSeconds;
 };
 
-const buildFrameEntry = ({ frameNumber, outputPath, timeSeconds }) => ({
+const extractFrameImage = async ({
+  durationSeconds,
+  fps,
+  inputPath,
+  outputPath,
+  seconds,
+  streamSelector,
+  toolchain,
+  width,
+}) => {
+  const outputDir = path.dirname(outputPath);
+  await fs.mkdir(outputDir, { recursive: true });
+  const tempPath = path.join(outputDir, `.frame-${process.pid}-${crypto.randomUUID()}.tmp.jpg`);
+
+  const tryExtract = async ({ ignoreError = false, inputArgs, outputArgs }) => {
+    await fs.rm(tempPath, { force: true });
+    try {
+      await runFrameExtraction({
+        inputArgs,
+        inputPath,
+        outputArgs,
+        outputPath: tempPath,
+        streamSelector,
+        toolchain,
+        width,
+      });
+    } catch (error) {
+      await fs.rm(tempPath, { force: true });
+      if (ignoreError) {
+        return false;
+      }
+
+      throw error;
+    }
+
+    if (await fileExists(tempPath)) {
+      await fs.rename(tempPath, outputPath);
+      return true;
+    }
+
+    return false;
+  };
+
+  try {
+    if (await tryExtract({
+      inputArgs: ['-ss', formatSecondsArgument(seconds)],
+      outputArgs: ['-frames:v', '1'],
+    })) {
+      return;
+    }
+
+    if (durationSeconds !== undefined && durationSeconds > 0 && seconds > 0) {
+      const frameStep = fps !== undefined && Number.isFinite(fps) && fps > 0 ? 1 / fps : 0;
+      let backoff = Math.max(1, frameStep * 2);
+      while (true) {
+        const candidate = Math.max(0, seconds - backoff);
+        if (await tryExtract({
+          inputArgs: ['-ss', formatSecondsArgument(candidate)],
+          outputArgs: [],
+        })) {
+          return;
+        }
+
+        if (candidate === 0) {
+          break;
+        }
+
+        backoff *= 4;
+      }
+    } else {
+      for (const eofOffset of FALLBACK_EOF_OFFSETS) {
+        if (await tryExtract({
+          ignoreError: true,
+          inputArgs: ['-sseof', eofOffset],
+          outputArgs: [],
+        })) {
+          return;
+        }
+      }
+
+      if (seconds > 0 && await tryExtract({
+        inputArgs: ['-ss', '0'],
+        outputArgs: [],
+      })) {
+        return;
+      }
+    }
+
+    throw new Error(`ffmpeg did not produce a video frame at ${formatVideoTime(seconds)}.`);
+  } finally {
+    await fs.rm(tempPath, { force: true });
+  }
+};
+
+const buildFrameEntry = ({ frameNumber, outputPath, timecode, timeSeconds }) => ({
   frameNumber,
   path: outputPath,
-  timecode: formatVideoTime(timeSeconds),
+  timecode,
   timeSeconds,
 });
 
 export const probeVideo = async (request) => {
+  assertLocalInputPath(request.inputPath);
   const toolchain = resolveToolchain(request.toolchain);
   const output = await runProcess({
     command: toolchain.ffprobePath,
@@ -227,31 +436,36 @@ export const probeVideo = async (request) => {
 
 const extractFramesAtTimes = async ({
   durationSeconds,
+  fps,
   frameDir,
   inputPath,
   manifestPath,
   range,
   sampleTimes,
+  streamSelector,
   toolchain,
   width,
 }) => {
+  const resolvedTimes = resolveSampleTimes({ durationSeconds, sampleTimes });
   const frames = [];
-  for (let index = 0; index < sampleTimes.length; index += 1) {
-    const timeSeconds = sampleTimes[index];
+  for (let index = 0; index < resolvedTimes.length; index += 1) {
+    const { seconds, timecode } = resolvedTimes[index];
     const frameNumber = index + 1;
     const outputPath = path.join(
       frameDir,
-      `frame-${String(frameNumber).padStart(FRAME_NUMBER_PAD_WIDTH, '0')}-${timeToken(timeSeconds)}.jpg`,
+      `frame-${String(frameNumber).padStart(FRAME_NUMBER_PAD_WIDTH, '0')}-${timeToken(timecode)}.jpg`,
     );
-    const safeSeconds = await extractFrameImage({
+    await extractFrameImage({
       durationSeconds,
+      fps,
       inputPath,
       outputPath,
-      seconds: timeSeconds,
+      seconds,
+      streamSelector,
       toolchain,
       width,
     });
-    frames.push(buildFrameEntry({ frameNumber, outputPath, timeSeconds: safeSeconds }));
+    frames.push(buildFrameEntry({ frameNumber, outputPath, timecode, timeSeconds: seconds }));
   }
 
   const manifest = {
@@ -259,38 +473,45 @@ const extractFramesAtTimes = async ({
     frames,
     inputPath,
     manifestPath,
-    range,
+    ...(range === undefined ? {} : { range }),
   };
   await writeJson(manifestPath, manifest);
   return manifest;
 };
 
 export const extractFrames = async (request) => {
+  assertLocalInputPath(request.inputPath);
   const toolchain = resolveToolchain(request.toolchain);
   const probe = await probeVideo({ inputPath: request.inputPath, toolchain: request.toolchain });
-  const range = normalizeRangeForProbe(probe, request);
-  const frameDir = path.join(request.outputDir, 'frames');
-  const manifestPath = path.join(request.outputDir, 'frames-manifest.json');
-  await fs.mkdir(frameDir, { recursive: true });
+  const videoStream = assertHasVideoStream(probe);
 
-  const sampleTimes = request.atTimes !== undefined && request.atTimes.length > 0
+  const hasAtTimes = request.atTimes !== undefined && request.atTimes.length > 0;
+  const range = hasAtTimes ? undefined : normalizeRangeForProbe(probe, request);
+  const sampleTimes = hasAtTimes
     ? request.atTimes.map((value) => parseVideoTime(value))
     : planUniformSampleTimes({
+      coverRange: request.coverRange,
       durationSeconds: probe.durationSeconds,
-      fps: resolveSampleFps(request),
+      fps: request.fps,
       fromSeconds: range.fromSeconds,
       intervalSeconds: request.intervalSeconds,
       maxFrames: request.maxFrames,
       toSeconds: range.toSeconds,
     });
 
+  const frameDir = path.join(request.outputDir, 'frames');
+  const manifestPath = path.join(request.outputDir, 'frames-manifest.json');
+  await fs.mkdir(frameDir, { recursive: true });
+
   return extractFramesAtTimes({
     durationSeconds: probe.durationSeconds,
+    fps: probe.fps,
     frameDir,
     inputPath: request.inputPath,
     manifestPath,
     range,
     sampleTimes,
+    streamSelector: `0:${videoStream.index}`,
     toolchain,
     width: request.width ?? DEFAULT_WIDTH,
   });
@@ -301,8 +522,10 @@ const composeStripImage = async ({ columns, ffmpegPath, frames, outputPath, rows
     throw new Error('Cannot compose a motion strip without frames.');
   }
 
-  const tempDir = path.join(path.dirname(outputPath), `.strip-tiles-${process.pid}`);
-  await fs.mkdir(tempDir, { recursive: true });
+  const resolvedOutputPath = path.resolve(outputPath);
+  const outputDir = path.dirname(resolvedOutputPath);
+  await fs.mkdir(outputDir, { recursive: true });
+  const tempDir = await fs.mkdtemp(path.join(outputDir, '.strip-tiles-'));
 
   try {
     for (let index = 0; index < frames.length; index += 1) {
@@ -319,6 +542,7 @@ const composeStripImage = async ({ columns, ffmpegPath, frames, outputPath, rows
 
     await runProcess({
       command: ffmpegPath,
+      cwd: tempDir,
       args: [
         '-v',
         'error',
@@ -327,13 +551,15 @@ const composeStripImage = async ({ columns, ffmpegPath, frames, outputPath, rows
         '-start_number',
         '1',
         '-i',
-        path.join(tempDir, '%04d.jpg'),
+        '%04d.jpg',
         '-vf',
         `scale=${tileWidth}:-1,tile=${columns}x${rows}:padding=0:margin=0`,
         '-frames:v',
         '1',
+        '-update',
+        '1',
         '-y',
-        outputPath,
+        resolvedOutputPath,
       ],
     });
   } finally {
@@ -342,12 +568,13 @@ const composeStripImage = async ({ columns, ffmpegPath, frames, outputPath, rows
 };
 
 export const createMotionStrip = async (request) => {
+  assertLocalInputPath(request.inputPath);
   const columns = request.columns ?? DEFAULT_STRIP_COLUMNS;
   const rows = request.rows ?? DEFAULT_STRIP_ROWS;
   const maxFrames = columns * rows;
-  await fs.mkdir(request.outputDir, { recursive: true });
   const frameManifest = await extractFrames({
-    fps: request.fps ?? DEFAULT_MOTION_STRIP_FPS,
+    coverRange: true,
+    fps: request.fps,
     from: request.from,
     inputPath: request.inputPath,
     maxFrames,
@@ -381,8 +608,10 @@ export const createMotionStrip = async (request) => {
 };
 
 export const createOverview = async (request) => {
+  assertLocalInputPath(request.inputPath);
   const toolchain = resolveToolchain(request.toolchain);
   const probe = await probeVideo({ inputPath: request.inputPath, toolchain: request.toolchain });
+  const videoStream = assertHasVideoStream(probe);
   const range = normalizeRangeForProbe(probe, request);
   await fs.mkdir(request.outputDir, { recursive: true });
   const manifestPath = path.join(request.outputDir, 'overview-manifest.json');
@@ -397,11 +626,13 @@ export const createOverview = async (request) => {
   });
   const framesManifest = await extractFramesAtTimes({
     durationSeconds: probe.durationSeconds,
+    fps: probe.fps,
     frameDir,
     inputPath: request.inputPath,
     manifestPath: path.join(request.outputDir, 'frames-manifest.json'),
     range,
     sampleTimes,
+    streamSelector: `0:${videoStream.index}`,
     toolchain,
     width: request.width ?? DEFAULT_WIDTH,
   });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,8 @@ import {
   runDoctor,
 } from './lib/service.js';
 
+const GRID_PATTERN = /^(\d+)x(\d+)$/u;
+
 const usage = `Usage:
   node skills/video-analysis/scripts/video.mjs doctor
   node skills/video-analysis/scripts/video.mjs probe --input VIDEO [--ffmpeg-path PATH] [--ffprobe-path PATH]
@@ -20,6 +23,16 @@ const usage = `Usage:
 Time inputs accept seconds, SS.mmm, MM:SS, or HH:MM:SS.mmm.
 All commands print structured JSON to stdout. Write artifacts only under the requested output directory.
 `;
+
+const appendOption = (options, key, value) => {
+  if (Object.hasOwn(options, key)) {
+    const existing = options[key];
+    options[key] = Array.isArray(existing) ? [...existing, value] : [existing, value];
+    return;
+  }
+
+  options[key] = value;
+};
 
 const parseArguments = (argv) => {
   const [command, ...rest] = argv;
@@ -36,7 +49,12 @@ const parseArguments = (argv) => {
     const option = raw.slice(2);
     const equalsIndex = option.indexOf('=');
     if (equalsIndex !== -1) {
-      options[option.slice(0, equalsIndex)] = option.slice(equalsIndex + 1);
+      appendOption(options, option.slice(0, equalsIndex), option.slice(equalsIndex + 1));
+      continue;
+    }
+
+    if (option === 'help') {
+      options.help = true;
       continue;
     }
 
@@ -46,12 +64,7 @@ const parseArguments = (argv) => {
       continue;
     }
 
-    if (Object.hasOwn(options, option)) {
-      const existing = options[option];
-      options[option] = Array.isArray(existing) ? [...existing, next] : [existing, next];
-    } else {
-      options[option] = next;
-    }
+    appendOption(options, option, next);
     index += 1;
   }
 
@@ -63,7 +76,8 @@ function fail(message) {
 }
 
 const optionalOption = (args, name) => {
-  const value = args.options[name];
+  const raw = args.options[name];
+  const value = Array.isArray(raw) ? raw[raw.length - 1] : raw;
   if (typeof value !== 'string') {
     return undefined;
   }
@@ -135,10 +149,14 @@ const parseGrid = (value) => {
     return {};
   }
 
-  const [columnsRaw, rowsRaw] = value.split('x');
-  const columns = Number(columnsRaw);
-  const rows = Number(rowsRaw);
-  if (!Number.isInteger(columns) || !Number.isInteger(rows) || columns <= 0 || rows <= 0) {
+  const match = GRID_PATTERN.exec(value);
+  if (match === null) {
+    fail('Expected --grid to use COLUMNSxROWS, for example 5x3.');
+  }
+
+  const columns = Number(match[1]);
+  const rows = Number(match[2]);
+  if (!Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns <= 0 || rows <= 0) {
     fail('Expected --grid to use COLUMNSxROWS, for example 5x3.');
   }
 
@@ -211,7 +229,10 @@ const runFramesCommand = async (args) => {
 };
 
 const runMotionStripCommand = async (args) => {
-  const grid = parseGrid(optionalOption(args, 'grid'));
+  const gridOption = Object.hasOwn(args.options, 'grid')
+    ? (optionalOption(args, 'grid') ?? '')
+    : undefined;
+  const grid = parseGrid(gridOption);
   const manifest = await createMotionStrip({
     columns: grid.columns,
     fps: optionalPositiveNumberOption(args, 'fps'),
@@ -227,14 +248,22 @@ const runMotionStripCommand = async (args) => {
   emitJson({ ok: true, ...manifest });
 };
 
+const isHelpRequest = (args) =>
+  args.command === undefined
+  || args.command === 'help'
+  || args.command === '--help'
+  || args.command === '-h'
+  || args.options.help === true
+  || args.positionals.includes('-h');
+
 const main = async () => {
   const args = parseArguments(process.argv.slice(2));
+  if (isHelpRequest(args)) {
+    console.log(usage);
+    return;
+  }
+
   switch (args.command) {
-    case 'help':
-    case undefined: {
-      console.log(usage);
-      return;
-    }
     case 'doctor': {
       runDoctorCommand(args);
       return;
@@ -261,7 +290,24 @@ const main = async () => {
   }
 };
 
-if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+const resolveCanonicalPath = (filePath) => {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+};
+
+const isDirectExecution = () => {
+  const entryPath = process.argv[1];
+  if (!entryPath) {
+    return false;
+  }
+
+  return resolveCanonicalPath(entryPath) === resolveCanonicalPath(fileURLToPath(import.meta.url));
+};
+
+if (isDirectExecution()) {
   try {
     await main();
   } catch (error) {
